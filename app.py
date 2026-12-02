@@ -302,12 +302,7 @@ if st.button("Predict Trip Duration", type="primary"):
             input_data,
             enable_categorical=True
         )
-
-        # Use the trained Booster directly to generate a prediction
-        # get_booster() extracts the underlying Booster if the loaded
-        # model is an XGBRegressor
-        booster = model.get_booster() if isinstance(model, xgb.XGBRegressor) else model
-
+        
         # Generate the estimated trip duration in minutes
         predicted_minutes = float(
             model.predict(prediction_data)[0]
