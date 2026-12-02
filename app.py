@@ -309,7 +309,7 @@ if st.button("Predict Trip Duration", type="primary"):
         )
 
         # Prevent negative duration estimates
-        predicted_minutes = max(0, predicted_minutes)
+        predicted_minutes = max(1, predicted_minutes)
 
         # --------------------------------------------------
         # SELECT THE PREDICTION RANGE BUCKET
