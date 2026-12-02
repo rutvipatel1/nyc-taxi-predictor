@@ -1,6 +1,10 @@
 import streamlit as st
 import pandas as pd
 import xgboost as xgb
+
+# Temporarily display the XGBoost version for debugging
+st.sidebar.write("XGBoost version:", xgb.__version__)
+
 from datetime import datetime, timedelta
 
 # --------------------------------------------------
@@ -311,7 +315,7 @@ if st.button("Predict Trip Duration", type="primary"):
 
         st.divider()
         st.subheader("🚕 Your Trip Estimate", anchor=False)
-        
+
         # Display travel duration and arrival time side by side
         result_col1, result_col2 = st.columns(2)
 
