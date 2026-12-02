@@ -1,18 +1,15 @@
+
 import streamlit as st
 import pandas as pd
 import xgboost as xgb
-
-# Temporarily display the XGBoost version for debugging
-st.sidebar.write("XGBoost version:", xgb.__version__)
-
 from datetime import datetime, timedelta
 
 # --------------------------------------------------
 # PAGE CONFIGURATION
 # --------------------------------------------------
 
-# Set the browser tab title, icon, and page layout
-# The wide layout gives more space for the input fields and results
+# Set the browser tab title, icon, and layout
+# A wide layout gives the input fields and results more space
 st.set_page_config(
     page_title="NYC Taxi Trip Duration Predictor",
     page_icon="🚕",
@@ -23,8 +20,8 @@ st.set_page_config(
 # CUSTOM APP STYLING
 # --------------------------------------------------
 
-# Use custom CSS to create a cream background and yellow buttons
-# This gives the app a consistent NYC taxi-inspired appearance
+# Apply a cream background and yellow buttons
+# The colors are inspired by traditional NYC yellow taxis
 st.markdown("""
 <style>
 .stApp {
@@ -55,29 +52,37 @@ div[data-testid="stMetricValue"] {
 # LOAD THE TRAINED MACHINE LEARNING MODEL
 # --------------------------------------------------
 
-# Load the XGBoost model that was trained in Google Colab
-# The JSON file contains the trained model's learned parameters
-# Caching prevents Streamlit from reloading the model on every interaction
+# Load the trained XGBoost model saved as a JSON file
+# Use Booster instead of XGBRegressor to avoid the
+# scikit-learn estimator compatibility error
+#
+# Booster contains the trained decision trees and can
+# generate predictions without the scikit-learn wrapper
+#
+# Cache the model so it does not reload after every interaction
 @st.cache_resource
 def load_model():
-    model = xgb.XGBRegressor(enable_categorical=True)
+    model = xgb.Booster()
     model.load_model("xgb_model.json")
     return model
 
-# Store the loaded model so it can generate predictions
+# Store the model for use when the user requests a prediction
 model = load_model()
 
 # --------------------------------------------------
 # LOAD THE PREDICTION RANGE TABLE
 # --------------------------------------------------
 
-# Load the CSV containing historical prediction error percentiles
-# The table is used to estimate an 80% prediction range
-# Setting bucket as the index makes it easier to find the correct row
+# Load historical prediction error percentiles
+# These values are used to estimate a possible travel-time range
+#
+# Each duration bucket has a 10th and 90th percentile error
+# Setting "bucket" as the index makes it easier to select a row
 @st.cache_data
 def load_range_table():
     return pd.read_csv("range_table.csv").set_index("bucket")
 
+# Store the table so it is available when calculating results
 range_table = load_range_table()
 
 # --------------------------------------------------
@@ -85,30 +90,35 @@ range_table = load_range_table()
 # --------------------------------------------------
 
 # Load the official NYC Taxi and Limousine Commission zone lookup
-# The file connects readable neighborhood names to numeric location IDs
+# Each taxi zone has a numeric LocationID and a readable name
 @st.cache_data
 def load_locations():
     zones = pd.read_csv("taxi_zone_lookup.csv")
 
-    # Remove unknown locations because they are not useful to travelers
+    # Remove unknown locations from the dropdown menus
     zones = zones[zones["Borough"] != "Unknown"].copy()
 
-    # Remove rows with missing borough or zone information
+    # Remove any rows with missing borough or zone information
     zones = zones.dropna(subset=["Borough", "Zone"])
 
-    # Combine borough and neighborhood into a readable location name
+    # Combine borough and zone names into readable labels
     # Example: "Queens - JFK Airport"
     zones["display_name"] = (
         zones["Borough"].astype(str) + " - " +
         zones["Zone"].astype(str)
     )
 
-    # Create a dictionary that maps location names to numeric IDs
+    # Map readable location names to numeric TLC location IDs
     # Example: "Queens - JFK Airport" maps to 132
-    location_map = dict(zip(zones["display_name"], zones["LocationID"]))
+    location_map = dict(zip(
+        zones["display_name"],
+        zones["LocationID"]
+    ))
 
-    # Sort the names alphabetically for the dropdown menus
-    return sorted(location_map.keys()), location_map
+    # Sort location names alphabetically for easier selection
+    locations = sorted(location_map.keys())
+
+    return locations, location_map
 
 # Store the location names and their corresponding IDs
 locations, location_map = load_locations()
@@ -117,54 +127,72 @@ locations, location_map = load_locations()
 # APP HEADER
 # --------------------------------------------------
 
-# Display the title and a short description of the app
-st.title("🚕 NYC Taxi Trip Duration Predictor", anchor=False)
+# Display the app title without Streamlit's anchor link icon
+st.title(
+    "🚕 NYC Taxi Trip Duration Predictor",
+    anchor=False
+)
 
+# Briefly explain the purpose of the app
 st.write(
     "Planning a taxi ride in New York City? "
     "Select your trip details to estimate how long your ride will take."
 )
 
-# Add a divider between the introduction and trip inputs
+# Separate the introduction from the input section
 st.divider()
 
 # --------------------------------------------------
 # USER INPUTS
 # --------------------------------------------------
 
+# Display the input section heading without an anchor icon
 st.subheader("📍 Plan Your Trip", anchor=False)
 
-# Organize the input fields into two columns
-# The left column contains pickup location and date
-# The right column contains drop-off location and time
+# Organize inputs into two columns
+# Left: pickup location and pickup date
+# Right: drop-off location and pickup time
 col1, col2 = st.columns(2)
 
 with col1:
-    # Let the user select a pickup neighborhood
-    pickup = st.selectbox("Pickup Location", locations)
+    # Allow users to select their starting taxi zone
+    pickup = st.selectbox(
+        "Pickup Location",
+        locations
+    )
 
-    # Let the user choose the date of their trip
-    # The default date is today's date
-    pickup_date = st.date_input("Pickup Date", datetime.today())
+    # Allow users to select their departure date
+    # Default to today's date
+    pickup_date = st.date_input(
+        "Pickup Date",
+        datetime.today()
+    )
 
 with col2:
-    # Let the user select a destination
-    # Use a different default index from the pickup dropdown
-    dropoff = st.selectbox("Drop-off Location", locations, index=2)
+    # Allow users to select their destination taxi zone
+    # Use a different default option from the pickup dropdown
+    dropoff = st.selectbox(
+        "Drop-off Location",
+        locations,
+        index=2
+    )
 
-    # Let the user select their expected pickup time
-    # The default is the current time without seconds
+    # Allow users to select their expected departure time
+    # Default to the current time without seconds
     pickup_time = st.time_input(
         "Pickup Time",
-        datetime.now().time().replace(second=0, microsecond=0)
+        datetime.now().time().replace(
+            second=0,
+            microsecond=0
+        )
     )
 
 # --------------------------------------------------
-# CONVERT LOCATION NAMES TO MODEL INPUTS
+# CONVERT LOCATION NAMES TO NUMERIC IDS
 # --------------------------------------------------
 
-# The model uses numeric TLC location IDs rather than neighborhood names
-# Convert the selected pickup and drop-off locations into their IDs
+# The trained model uses TLC location IDs instead of zone names
+# Look up the ID associated with each selected location
 pickup_id = int(location_map[pickup])
 dropoff_id = int(location_map[dropoff])
 
@@ -172,29 +200,30 @@ dropoff_id = int(location_map[dropoff])
 # FEATURE ENGINEERING
 # --------------------------------------------------
 
-# Extract the hour from the selected pickup time
+# Extract the hour of the selected pickup time
 # Example: 8:30 AM becomes 8
 hour = pickup_time.hour
 
-# Convert the pickup date into a day-of-week number
+# Convert the pickup date to a weekday number
 # Monday = 0, Tuesday = 1, ..., Sunday = 6
 pickup_day_of_week = pickup_date.weekday()
 
-# Identify whether the trip takes place on a weekend
-# Saturday and Sunday are coded as 1, otherwise 0
+# Identify weekend trips
+# 1 = Saturday or Sunday
+# 0 = Monday through Friday
 is_weekend = int(pickup_day_of_week >= 5)
 
 # Identify weekday rush-hour trips
-# Morning rush hour: 7 AM through 9:59 AM
-# Evening rush hour: 4 PM through 6:59 PM
+# Morning rush hour: 7 AM to 9:59 AM
+# Evening rush hour: 4 PM to 6:59 PM
 # Weekend trips are not classified as rush hour
 is_rush_hour = int(
     pickup_day_of_week < 5 and
     (7 <= hour <= 9 or 16 <= hour <= 18)
 )
 
-# Categorize the pickup hour into a general time-of-day period
-# These categories match the model's expected input values
+# Categorize the hour into a general time-of-day period
+# These categories must match those used during model training
 if hour <= 5:
     time_of_day = "overnight"
 elif hour <= 11:
@@ -207,11 +236,11 @@ else:
     time_of_day = "late_night"
 
 # --------------------------------------------------
-# PREPARE THE MODEL INPUT DATAFRAME
+# PREPARE MODEL INPUT DATA
 # --------------------------------------------------
 
 # Create a one-row DataFrame containing the seven model features
-# The column names and order must match the trained XGBoost model
+# Feature names and ordering must match the trained model
 input_data = pd.DataFrame({
     "PULocationID": [pickup_id],
     "DOLocationID": [dropoff_id],
@@ -222,8 +251,8 @@ input_data = pd.DataFrame({
     "time_of_day": [time_of_day]
 })
 
-# Convert location IDs into categorical features
-# XGBoost was trained to treat these IDs as categories, not continuous numbers
+# Convert pickup and drop-off IDs to categorical features
+# Location IDs represent zones, not continuous numeric quantities
 for col in ["PULocationID", "DOLocationID"]:
     input_data[col] = pd.Categorical(
         input_data[col],
@@ -231,43 +260,68 @@ for col in ["PULocationID", "DOLocationID"]:
     )
 
 # Convert time_of_day into a categorical feature
-# Explicitly defining categories keeps the encoding consistent
+# Explicit categories help maintain consistent encoding
 input_data["time_of_day"] = pd.Categorical(
     input_data["time_of_day"],
     categories=[
-        "overnight", "morning", "afternoon",
-        "evening", "late_night"
+        "overnight",
+        "morning",
+        "afternoon",
+        "evening",
+        "late_night"
     ]
 )
 
-# Add a little spacing before the prediction button
+# Add a small amount of spacing above the prediction button
 st.write("")
 
 # --------------------------------------------------
-# GENERATE THE TRIP PREDICTION
+# GENERATE TRIP PREDICTION
 # --------------------------------------------------
 
-# Only run the prediction when the user clicks the button
+# Only generate a prediction when the user clicks the button
 if st.button("Predict Trip Duration", type="primary"):
 
-    # Prevent the user from choosing the same pickup and drop-off location
+    # Prevent predictions when the starting and ending zones match
     if pickup == dropoff:
-        st.error("Please select different pickup and drop-off locations.")
+        st.error(
+            "Please select different pickup and drop-off locations."
+        )
 
     else:
-        # Pass the seven input features into the trained XGBoost model
-        # The model returns an estimated trip duration in minutes
-        predicted_minutes = float(model.predict(input_data)[0])
+        # --------------------------------------------------
+        # RUN THE XGBOOST MODEL
+        # --------------------------------------------------
 
-        # Prevent negative predictions from appearing in the interface
+        # Convert the input DataFrame to XGBoost's DMatrix format
+        # Booster models use DMatrix rather than a regular DataFrame
+        #
+        # Enable categorical handling because location IDs and
+        # time_of_day were treated as categorical during training
+        prediction_data = xgb.DMatrix(
+            input_data,
+            enable_categorical=True
+        )
+
+        # Use the trained Booster directly to generate a prediction
+        # get_booster() extracts the underlying Booster if the loaded
+        # model is an XGBRegressor
+        booster = model.get_booster() if isinstance(model, xgb.XGBRegressor) else model
+
+        # Generate the estimated trip duration in minutes
+        predicted_minutes = float(
+            model.predict(prediction_data)[0]
+        )
+
+        # Prevent negative duration estimates
         predicted_minutes = max(0, predicted_minutes)
 
         # --------------------------------------------------
-        # DETERMINE THE PREDICTION RANGE
+        # SELECT THE PREDICTION RANGE BUCKET
         # --------------------------------------------------
 
-        # Assign the prediction to a duration bucket
-        # Each bucket has different historical error percentiles
+        # Group the prediction into a duration category
+        # Each bucket has its own historical prediction errors
         if predicted_minutes < 5:
             bucket = "<5"
         elif predicted_minutes < 10:
@@ -283,44 +337,57 @@ if st.button("Predict Trip Duration", type="primary"):
         else:
             bucket = "45+"
 
-        # Retrieve the 10th and 90th percentile errors for this bucket
+        # Retrieve the 10th and 90th percentile error values
+        # associated with the selected duration bucket
         range_row = range_table.loc[bucket]
 
-        # Convert the error percentiles into a possible duration range
-        # Residuals are defined as actual duration minus predicted duration
-        # Subtracting the stored residual values follows the Colab range method
+        # Calculate a possible travel-time range
+        #
+        # This calculation assumes the saved error values
+        # represent predicted duration minus actual duration
+        # The residual definition must match the training notebook
         lower_minutes = max(
-            1, predicted_minutes - float(range_row["p90"])
+            1,
+            predicted_minutes - float(range_row["p90"])
         )
 
         upper_minutes = max(
-            lower_minutes, predicted_minutes - float(range_row["p10"])
+            lower_minutes,
+            predicted_minutes - float(range_row["p10"])
         )
 
         # --------------------------------------------------
-        # CALCULATE THE ESTIMATED ARRIVAL TIME
+        # CALCULATE ESTIMATED ARRIVAL TIME
         # --------------------------------------------------
 
-        # Combine the selected pickup date and time into one datetime
-        pickup_datetime = datetime.combine(pickup_date, pickup_time)
+        # Combine the selected date and time into one datetime value
+        pickup_datetime = datetime.combine(
+            pickup_date,
+            pickup_time
+        )
 
-        # Add the predicted travel duration to calculate drop-off time
+        # Add the estimated duration to determine arrival time
         dropoff_datetime = pickup_datetime + timedelta(
             minutes=predicted_minutes
         )
 
         # --------------------------------------------------
-        # DISPLAY THE PREDICTION RESULTS
+        # DISPLAY THE MAIN PREDICTION RESULTS
         # --------------------------------------------------
 
         st.divider()
-        st.subheader("🚕 Your Trip Estimate", anchor=False)
 
-        # Display travel duration and arrival time side by side
+        # Show the results heading without an anchor icon
+        st.subheader(
+            "🚕 Your Trip Estimate",
+            anchor=False
+        )
+
+        # Display estimated duration and arrival time side by side
         result_col1, result_col2 = st.columns(2)
 
         with result_col1:
-            # Show the estimated duration rounded to the nearest minute
+            # Show estimated travel time rounded to the nearest minute
             st.metric(
                 "Estimated Travel Time",
                 f"{predicted_minutes:.0f} min"
@@ -333,52 +400,62 @@ if st.button("Predict Trip Duration", type="primary"):
                 dropoff_datetime.strftime("%I:%M %p")
             )
 
-        # Display the possible travel-time range below the main results
+        # Display the possible travel-time range
         st.write(
             f"🕒 **Possible Travel Time:** "
             f"{lower_minutes:.0f}–{upper_minutes:.0f} minutes"
         )
 
-        # Briefly explain what the prediction range represents
+        # Briefly explain the uncertainty range
         st.caption(
-            "80% estimated prediction range based on historical model errors."
+            "80% estimated prediction range based on "
+            "historical model errors."
         )
 
         # --------------------------------------------------
-        # DISPLAY A COMPACT TRIP SUMMARY
+        # DISPLAY THE TRIP SUMMARY
         # --------------------------------------------------
 
         st.divider()
-        st.subheader("Trip Summary", anchor=False)
 
-        # Show the user's selected pickup and drop-off locations
+        # Display a heading without an anchor link icon
+        st.subheader(
+            "Trip Summary",
+            anchor=False
+        )
+
+        # Show the selected pickup and drop-off locations
         st.write(f"📍 **From:** {pickup}")
         st.write(f"🏁 **To:** {dropoff}")
 
-        # Show the selected pickup date and time together
+        # Display the selected departure date and time
         st.write(
             f"📅 **Departure:** "
             f"{pickup_datetime.strftime('%B %d, %Y at %I:%M %p')}"
         )
 
-        # Explain that predictions do not use real-time traffic information
+        # Explain the limitations of historical predictions
         st.caption(
-            "Predictions use historical NYC taxi data, not live traffic. "
-            "Actual travel times may vary."
+            "Predictions use historical NYC taxi data, "
+            "not live traffic. Actual travel times may vary."
         )
 
         # --------------------------------------------------
         # OPTIONAL TECHNICAL DETAILS
         # --------------------------------------------------
 
-        # Keep technical information hidden unless the user expands it
-        # This makes the app simpler for everyday travelers
-        # while still allowing instructors to inspect the model inputs
+        # Keep model details hidden unless the user expands them
+        # This maintains a simple interface for everyday travelers
+        # while allowing instructors to inspect the model inputs
         with st.expander("🔍 Technical Details"):
 
-            # Identify the machine learning model used
+            # Identify the machine learning algorithm
             st.write("Model: XGBoost Regression")
 
-            # Display the exact seven features passed into the model
+            # Display the exact features used for the prediction
             st.write("Features used for this prediction:")
-            st.dataframe(input_data, use_container_width=True)
+
+            st.dataframe(
+                input_data,
+                use_container_width=True
+            )
